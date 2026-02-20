@@ -225,17 +225,127 @@ pub fn define(tts: TokenStream) -> TokenStream {
                 //         ^^^
                 //
                 // But this is disallowed to avoid surprises!
-                Some(TokenTree::Ident(_)) => {
+                //
+                // The one exception is `crate::...` because it's explicitly anchored to crate root.
+                Some(TokenTree::Ident(first_component))
+                    if first_component.to_string() != "crate" =>
+                {
                     compile_errors.push(ts.compile_error(concat!(
                         "to avoid surprises, path to derive in alias ",
-                        "definition must be absolute - meaning it must start with `::`",
+                        "definition must be anchored - meaning it must start with `::` or `crate::`",
                         "\n\nfor example, use `::std::hash::Hash` instead ",
                         "of `std::hash::Hash` ",
+                        "or use `crate::my_mod::MyTrait` for traits in your own crate",
+                        "\n",
                         "and use `::core::marker::Copy` instead",
                         " of just `Copy`",
                     )));
                     ts.eat_until_char(is_entity_terminator);
                     continue 'parse_entity;
+                }
+                // Parsing `crate::...` path to a derive
+                //
+                // Alias = crate::my::Trait, ..Foo;
+                //         ^^^^^^^^^^^^^^^^
+                Some(TokenTree::Ident(first_component)) => {
+                    // crate::my::Trait
+                    //      ^
+                    let Some(first_colon) = ts.char(':') else {
+                        compile_errors.push(
+                            ts.compile_error("expected `::` to form a path like `crate::MyTrait`"),
+                        );
+                        ts.eat_until_char(is_entity_terminator);
+                        continue 'parse_entity;
+                    };
+                    // crate::my::Trait
+                    //       ^
+                    let Some(second_colon) = ts.char(':') else {
+                        compile_errors.push(
+                            ts.compile_error("expected `:` to form a path like `crate::MyTrait`"),
+                        );
+                        ts.eat_until_char(is_entity_terminator);
+                        continue 'parse_entity;
+                    };
+                    // crate::my::Trait
+                    //        ^^
+                    let Some(first_nested_component) = ts.ident() else {
+                        compile_errors.push(ts.compile_error(
+                            "expected identifier to form a path like `crate::MyTrait`",
+                        ));
+                        ts.eat_until_char(is_entity_terminator);
+                        continue 'parse_entity;
+                    };
+
+                    let mut components = vec![(
+                        PathSeparator {
+                            first: first_colon.span(),
+                            second: second_colon.span(),
+                        },
+                        first_nested_component,
+                    )];
+
+                    loop {
+                        if ts.peek_char(':').is_none() {
+                            // finished parsing path
+                            break;
+                        }
+
+                        let Some(separator) = ts.path_separator() else {
+                            compile_errors.push(ts.compile_error(
+                                "expected `::` to form a path like `crate::MyTrait`",
+                            ));
+                            ts.eat_until_char(is_entity_terminator);
+                            continue 'parse_entity;
+                        };
+
+                        let Some(component) = ts.ident() else {
+                            compile_errors.push(ts.compile_error(
+                                "expected identifier to form a path like `crate::MyTrait`",
+                            ));
+                            ts.eat_until_char(is_entity_terminator);
+                            continue 'parse_entity;
+                        };
+
+                        components.push((separator, component));
+                    }
+
+                    let path = Path {
+                        leading_colon: None,
+                        first_component,
+                        components,
+                    };
+
+                    // Expect terminator.
+                    //
+                    // crate::my::Trait,
+                    //                 ^
+                    match ts.tt() {
+                        Some(TokenTree::Punct(comma)) if comma == ',' => {
+                            entities.push(Entity::Derive(path));
+
+                            // There is an entity after this one
+                            //
+                            // crate::my::Trait, ..Alias
+                            //                 ^
+                            continue 'parse_entity;
+                        }
+                        Some(TokenTree::Punct(semi)) if semi == ';' => {
+                            entities.push(Entity::Derive(path));
+
+                            // This is the last entity in this alias declaration
+                            //
+                            // crate::my::Trait;
+                            //                 ^
+                            //
+                            // We'll add all collected entities and parse the next alias declaration
+                            break 'parse_entity;
+                        }
+                        _ => {
+                            compile_errors.push(ts.compile_error("expected `;` or `,`"));
+                            ts.eat_until_char(is_entity_terminator);
+                            continue 'parse_entity;
+                        }
+                    }
                 }
                 // Parsing absolute path to a derive
                 //
@@ -305,7 +415,7 @@ pub fn define(tts: TokenStream) -> TokenStream {
                     }
                 }
                 _ => {
-                    compile_errors.push(ts.compile_error("expected absolute path like `::std::hash::Hash`, alias like `..Alias` or `;` signifying end of alias declaration"));
+                    compile_errors.push(ts.compile_error("expected anchored path like `::std::hash::Hash` or `crate::my_mod::MyTrait`, alias like `..Alias` or `;` signifying end of alias declaration"));
                     ts.eat_until_char(is_alias_decl_terminator);
                     continue 'parse_alias_declaration;
                 }
@@ -1102,7 +1212,7 @@ pub fn __internal_derive_aliases_new_alias_with_externs(ts: TokenStream) -> Toke
         paths.insert(
             group
                 .path()
-                .expect("inside of `[...]` has an absolute path"),
+                .expect("inside of `[...]` has an anchored path"),
         );
 
         match ts.next() {
