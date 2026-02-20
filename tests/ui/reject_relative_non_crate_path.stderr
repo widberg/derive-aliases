@@ -1,0 +1,14 @@
+error: to avoid surprises, path to derive in alias definition must be anchored - meaning it must start with `::` or `crate::`
+
+       for example, use `::std::hash::Hash` instead of `std::hash::Hash` or use `crate::my_mod::MyTrait` for traits in your own crate
+       and use `::core::marker::Copy` instead of just `Copy`
+ --> tests/ui/reject_relative_non_crate_path.rs:3:14
+  |
+3 |         Eq = std::cmp::Eq;
+  |              ^^^
+
+error: expected anchored path like `::std::hash::Hash` or `crate::my_mod::MyTrait`, alias like `..Alias` or `;` signifying end of alias declaration
+ --> tests/ui/reject_relative_non_crate_path.rs:3:26
+  |
+3 |         Eq = std::cmp::Eq;
+  |                          ^

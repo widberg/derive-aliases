@@ -4,9 +4,10 @@ error: expected identifier to form a path like `::std::hash::Hash`
 3 |         Eq = ::core::cmp::Eq, ::core::cmp::;
   |                                            ^
 
-error: to avoid surprises, path to derive in alias definition must be absolute - meaning it must start with `::`
+error: to avoid surprises, path to derive in alias definition must be anchored - meaning it must start with `::` or `crate::`
 
-       for example, use `::std::hash::Hash` instead of `std::hash::Hash` and use `::core::marker::Copy` instead of just `Copy`
+       for example, use `::std::hash::Hash` instead of `std::hash::Hash` or use `crate::my_mod::MyTrait` for traits in your own crate
+       and use `::core::marker::Copy` instead of just `Copy`
  --> tests/ui/missing_last_segment.rs:5:9
   |
 5 |         AndMore = ::std::hash::Hash, ..Ord, ::core::clone::Clone, ::core::marker::Copy, ::core::default::Default;
